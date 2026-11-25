@@ -363,6 +363,33 @@ const { state, actions } = store( 'gatherpress', {
 		} ),
 	},
 	callbacks: {
+		/**
+		 * Moves focus to the confirmation shown after a magic link.
+		 *
+		 * The server renders the confirmation only in the RSVP block of the
+		 * event the page URL names, and only when the visitor is attending
+		 * or on its waiting list. Focus makes screen readers read it,
+		 * as the RSVP Form does with its success message (#2392). The query
+		 * argument then comes off the URL, so a reload or a shared link does
+		 * not confirm again.
+		 *
+		 * @since TBD
+		 *
+		 * @return {void}
+		 */
+		focusRsvpConfirmation() {
+			const { ref } = getElement();
+
+			// While the page hydrates, renderRsvpBlock moves the status
+			// container to the top of the block, and moving an element drops
+			// its focus. Focus once that is done.
+			window.requestAnimationFrame( () => ref.focus() );
+
+			const url = new URL( window.location.href );
+
+			url.searchParams.delete( 'gatherpress_rsvp_confirmed' );
+			window.history.replaceState( window.history.state, '', url.toString() );
+		},
 		monitorAnonymousStatus() {
 			const element = getElement();
 			const context = getContext();

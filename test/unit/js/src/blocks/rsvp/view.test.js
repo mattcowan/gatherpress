@@ -1001,3 +1001,35 @@ describe( 'rsvp guest count saves once after the last change', () => {
 		expect( rsvpPosts() ).toHaveLength( 0 );
 	} );
 } );
+
+describe( 'rsvp confirmation after a magic link', () => {
+	afterEach( () => {
+		window.history.replaceState( null, '', '/' );
+		document.body.innerHTML = '';
+	} );
+
+	it( 'moves focus to the confirmation and takes only its query argument off the URL', async () => {
+		window.history.replaceState(
+			null,
+			'',
+			'/event/qa/?gatherpress_rsvp_confirmed=123&other=1#rsvp',
+		);
+		document.body.innerHTML =
+			'<p tabindex="-1">Your RSVP is confirmed. You are attending.</p>';
+
+		const confirmation = document.querySelector( 'p' );
+
+		getElement.mockReturnValue( { ref: confirmation } );
+		store( 'gatherpress' ).callbacks.focusRsvpConfirmation();
+
+		// Focus waits a frame, so moving the status container first does not drop it.
+		expect( document.activeElement ).not.toBe( confirmation );
+
+		await new Promise( ( resolve ) => window.requestAnimationFrame( resolve ) );
+
+		expect( document.activeElement ).toBe( confirmation );
+		expect( window.location.pathname ).toBe( '/event/qa/' );
+		expect( window.location.search ).toBe( '?other=1' );
+		expect( window.location.hash ).toBe( '#rsvp' );
+	} );
+} );

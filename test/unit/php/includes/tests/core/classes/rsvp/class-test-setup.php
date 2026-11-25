@@ -8,6 +8,7 @@
 
 namespace GatherPress\Tests\Core\Rsvp;
 
+use GatherPress\Core\Blocks\Rsvp as Rsvp_Block;
 use GatherPress\Core\Event;
 use GatherPress\Core\Mailer;
 use GatherPress\Core\Rsvp\Email;
@@ -1839,6 +1840,100 @@ class Test_Setup extends Base {
 				. '(?=[^>]*class="notice notice-success is-dismissible")[^>]*><p>1 RSVP approved\.</p></div>#',
 			$output,
 			'Failed to assert the notice follows the header.'
+		);
+	}
+
+	/**
+	 * Coverage for get_token_landing_url marking a confirmed RSVP.
+	 *
+	 * @since TBD
+	 *
+	 * @covers ::get_token_landing_url
+	 *
+	 * @return void
+	 */
+	public function test_get_token_landing_url_marks_a_confirmed_rsvp(): void {
+		$instance  = Setup::get_instance();
+		$post_id   = $this->factory->post->create( array( 'post_type' => Event::POST_TYPE ) );
+		$post      = get_post( $post_id );
+		$permalink = (string) get_permalink( $post_id );
+		$confirmed = add_query_arg( Rsvp_Block::CONFIRMED_QUERY_ARG, $post_id, $permalink );
+		$landing   = fn( Status $status, string $approved ): string => $instance->get_token_landing_url(
+			new Token( $this->create_rsvp( $post_id, $status, $approved ) ),
+			$post
+		);
+
+		$this->assertSame(
+			$confirmed,
+			$landing( Status::ATTENDING, '1' ),
+			'Failed to assert an approved attending RSVP names the event.'
+		);
+		$this->assertSame(
+			$confirmed,
+			$landing( Status::WAITING_LIST, '1' ),
+			'Failed to assert an approved waiting list RSVP names the event.'
+		);
+		$this->assertSame(
+			$permalink,
+			$landing( Status::NOT_ATTENDING, '1' ),
+			'Failed to assert a not attending RSVP gets the plain URL.'
+		);
+		$this->assertSame(
+			$permalink,
+			$landing( Status::ATTENDING, '0' ),
+			'Failed to assert an RSVP that is not approved gets the plain URL.'
+		);
+		$this->assertSame(
+			$permalink,
+			$instance->get_token_landing_url( new Token( PHP_INT_MAX ), $post ),
+			'Failed to assert a token without an RSVP gets the plain URL.'
+		);
+	}
+
+	/**
+	 * Coverage for the magic link confirming the waiting list on a full event.
+	 *
+	 * Approving the RSVP runs the capacity check, so the landing URL must read
+	 * the status after the approval, not before it. The RSVP block then shows
+	 * the waiting list message, since it follows the current status.
+	 *
+	 * @since TBD
+	 *
+	 * @covers ::handle_rsvp_token
+	 * @covers ::get_token_landing_url
+	 *
+	 * @return void
+	 */
+	public function test_handle_rsvp_token_lands_on_the_waiting_list_when_full(): void {
+		$post_id    = $this->create_event_with_attendee( 1 );
+		$comment_id = $this->create_rsvp( $post_id, Status::ATTENDING, '0' );
+		$token      = new Token( $comment_id );
+
+		$token->generate_token();
+
+		$token_string = $token->get_token_string();
+
+		add_filter(
+			'gatherpress_pre_get_http_input',
+			static function ( $pre_value, $type, $var_name ) use ( $token_string ) {
+				return INPUT_GET === $type && 'gatherpress_rsvp_token' === $var_name ? $token_string : $pre_value;
+			},
+			10,
+			3
+		);
+
+		Setup::get_instance()->handle_rsvp_token();
+		remove_all_filters( 'gatherpress_pre_get_http_input' );
+
+		$this->assertSame(
+			array( Status::WAITING_LIST->value ),
+			wp_get_object_terms( $comment_id, Status::TAXONOMY, array( 'fields' => 'slugs' ) ),
+			'Failed to assert the approval moved the RSVP to the waiting list on a full event.'
+		);
+		$this->assertSame(
+			add_query_arg( Rsvp_Block::CONFIRMED_QUERY_ARG, $post_id, (string) get_permalink( $post_id ) ),
+			Setup::get_instance()->get_token_landing_url( new Token( $comment_id ), get_post( $post_id ) ),
+			'Failed to assert the landing URL confirms the waiting list RSVP on a full event.'
 		);
 	}
 

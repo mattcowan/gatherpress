@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Show a confirmation after a person follows the magic link in the RSVP email, and move focus to it. It says whether the person is attending or, when the event is full, on the waiting list.

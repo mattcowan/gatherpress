@@ -15,6 +15,7 @@ namespace GatherPress\Core\Rsvp;
 defined( 'ABSPATH' ) || exit; // @codeCoverageIgnore
 
 use GatherPress\Core\Assets;
+use GatherPress\Core\Blocks\Rsvp as Rsvp_Block;
 use GatherPress\Core\Event;
 use GatherPress\Core\Rsvp;
 use GatherPress\Core\Rsvp\Flag\Check_In_Registry;
@@ -28,6 +29,7 @@ use GatherPress\Core\Traits\Singleton;
 use GatherPress\Core\Utility;
 use WP_Block_Type_Registry;
 use WP_Comment;
+use WP_Post;
 
 /**
  * Handles setup tasks related to RSVP functionality.
@@ -739,6 +741,7 @@ final class Setup {
 	 *
 	 * @since 0.34.0
 	 * @since TBD Starts a session cookie and redirects to the event without the token.
+	 * @since TBD Marks a confirmed RSVP in the redirect (see `get_token_landing_url()`).
 	 *
 	 * @return void
 	 */
@@ -766,8 +769,45 @@ final class Setup {
 		// @codeCoverageIgnoreStart
 		nocache_headers();
 		setcookie( Token::get_cookie_name( $post->ID ), $rsvp_token->get_token_string(), Token::get_cookie_options() );
-		wp_safe_redirect( (string) get_permalink( $post ) );
+		wp_safe_redirect( $this->get_token_landing_url( $rsvp_token, $post ) );
 		exit;
 		// @codeCoverageIgnoreEnd
+	}
+
+	/**
+	 * Builds the event URL a magic link redirects to.
+	 *
+	 * The URL carries the event's post ID when the link confirmed an RSVP,
+	 * so that event's RSVP block can tell the person what happened.
+	 * Approving can put the RSVP on the waiting list when the event is full,
+	 * so the status is read after the approval. The token itself stays off
+	 * the URL. A response that is not approved, or not attending or on the
+	 * waiting list, gets the plain URL.
+	 *
+	 * @since TBD
+	 *
+	 * @param Token   $rsvp_token The magic link's token.
+	 * @param WP_Post $post       The event.
+	 *
+	 * @return string The event URL, with the confirmation argument when the RSVP is confirmed.
+	 */
+	public function get_token_landing_url( Token $rsvp_token, WP_Post $post ): string {
+		$url        = (string) get_permalink( $post );
+		$comment_id = (int) $rsvp_token->get_comment()?->comment_ID;
+		// Read again: the token holds the comment as it was before the approval.
+		$comment = $comment_id ? get_comment( $comment_id ) : null;
+
+		if ( ! $comment instanceof WP_Comment || '1' !== (string) $comment->comment_approved ) {
+			return $url;
+		}
+
+		$statuses = wp_get_object_terms( (int) $comment->comment_ID, Status::TAXONOMY, array( 'fields' => 'slugs' ) );
+		$status   = is_array( $statuses ) ? (string) ( $statuses[0] ?? '' ) : '';
+
+		if ( ! in_array( $status, array( Status::ATTENDING->value, Status::WAITING_LIST->value ), true ) ) {
+			return $url;
+		}
+
+		return add_query_arg( Rsvp_Block::CONFIRMED_QUERY_ARG, $post->ID, $url );
 	}
 }
