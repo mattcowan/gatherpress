@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Keep "Not Attending" and the anonymous choice when a guest count save is still on its way, so the older save no longer undoes them.

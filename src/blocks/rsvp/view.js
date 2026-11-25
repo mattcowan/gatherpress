@@ -34,11 +34,52 @@ const GUEST_COUNT_SAVE_DELAY = 500;
 const pendingGuestCounts = {};
 
 /**
- * Post IDs whose guest count save is on its way to the server.
+ * Guest count saves on their way to the server, by post ID.
+ *
+ * Each value is the promise of the save, which settles once its answer is in.
  *
  * @since TBD
  */
-const guestCountsInFlight = new Set();
+const guestCountsInFlight = new Map();
+
+/**
+ * Waits until no guest count save for the event is on its way.
+ *
+ * A status or anonymity save sent while a guest count save is still on its
+ * way can reach the server first. The guest count save then lands last and
+ * puts back the status and anonymity it was sent with, for example
+ * "attending" after the person chose Not Attending. Waiting for its answer
+ * keeps the newer save last.
+ *
+ * While it waits, the element that started the save shows the loading state,
+ * as it does while the save is sent, so it looks busy and takes no clicks.
+ *
+ * @since TBD
+ *
+ * @param {number|string}    postId         The event's post ID.
+ * @param {HTMLElement|null} loadingElement The element that shows the loading state.
+ *
+ * @return {Promise<void>} Resolves once no guest count save is on its way.
+ */
+async function afterGuestCountSaves( postId, loadingElement = null ) {
+	let inFlight = guestCountsInFlight.get( String( postId ) );
+
+	if ( ! inFlight ) {
+		return;
+	}
+
+	// A save that answers can start the next waiting count, so check again.
+	while ( inFlight ) {
+		// Again on each pass: the answer to a save that shares this element takes the class off.
+		loadingElement?.classList.add( 'gatherpress--is-loading' );
+		await inFlight;
+		inFlight = guestCountsInFlight.get( String( postId ) );
+	}
+
+	// sendRsvpApiRequest() adds the class again when it sends, in the same
+	// task, and sends nothing for the waiting list or no status.
+	loadingElement?.classList.remove( 'gatherpress--is-loading' );
+}
 
 /**
  * Stops a guest count save that waits for the delay, without saving.
@@ -92,17 +133,19 @@ function flushGuestCount( postId, restoreFocus = false ) {
 	}
 
 	cancelGuestCount( postId );
-	guestCountsInFlight.add( String( postId ) );
 
-	pending.save( restoreFocus ).finally( () => {
-		guestCountsInFlight.delete( String( postId ) );
+	guestCountsInFlight.set(
+		String( postId ),
+		pending.save( restoreFocus ).finally( () => {
+			guestCountsInFlight.delete( String( postId ) );
 
-		const next = pendingGuestCounts[ postId ]?.next;
+			const next = pendingGuestCounts[ postId ]?.next;
 
-		if ( next ) {
-			flushGuestCount( postId, next.restoreFocus );
-		}
-	} );
+			if ( next ) {
+				flushGuestCount( postId, next.restoreFocus );
+			}
+		} ),
+	);
 }
 
 // The page is going away, so a waiting count goes at once, even while an
@@ -216,18 +259,26 @@ const { state, actions } = store( 'gatherpress', {
 			initPostContext( state, postId );
 
 			const currentUser = state.posts[ postId ].currentUser;
+			const anonymous = element.ref.checked ? 1 : 0;
 
-			currentUser.anonymous = element.ref.checked ? 1 : 0;
+			currentUser.anonymous = anonymous;
 
 			// Find the closest trigger element for loading state.
 			const triggerElement = element.ref.closest( '.gatherpress-rsvp--trigger-update' );
 
-			sendRsvpApiRequest( postId, currentUser, state, () => {
-				// Use a short timeout to restore focus after data-wp-watch updates the DOM.
-				setTimeout( () => {
-					element.ref.focus();
-				}, 10 );
-			}, triggerElement );
+			// A guest count save on its way carries the old anonymity, so this
+			// save goes after it.
+			afterGuestCountSaves( postId, triggerElement ).then( () => {
+				// The answer to that save put its anonymity back in state.
+				state.posts[ postId ].currentUser.anonymous = anonymous;
+
+				sendRsvpApiRequest( postId, state.posts[ postId ].currentUser, state, () => {
+					// Use a short timeout to restore focus after data-wp-watch updates the DOM.
+					setTimeout( () => {
+						element.ref.focus();
+					}, 10 );
+				}, triggerElement );
+			} );
 		},
 		// Synchronous, so preventDefault() stops the no-JavaScript form from submitting (#2039).
 		updateRsvp: withSyncEvent( ( event = null ) => {
@@ -277,7 +328,9 @@ const { state, actions } = store( 'gatherpress', {
 			// Find the closest trigger element for loading state.
 			const triggerElement = element.ref.closest( '.gatherpress-rsvp--trigger-update' );
 
-			sendRsvpApiRequest(
+			// A guest count save on its way carries the older status, so this
+			// save goes after it. Otherwise it can land last and undo this choice.
+			afterGuestCountSaves( postId, triggerElement ).then( () => sendRsvpApiRequest(
 				postId,
 				{
 					status,
@@ -359,7 +412,7 @@ const { state, actions } = store( 'gatherpress', {
 					} );
 				},
 				triggerElement,
-			);
+			) );
 		} ),
 	},
 	callbacks: {

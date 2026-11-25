@@ -894,6 +894,121 @@ describe( 'rsvp guest count saves once after the last change', () => {
 		expect( state.posts[ POST_ID ].currentUser.guests ).toBe( 2 );
 	} );
 
+	it( 'sends Not Attending only after the guest count save on its way has answered', async () => {
+		// Answer with the status that was sent, as the server does.
+		rsvpResponse = ( body ) => ( {
+			success: true,
+			status: body.status,
+			guests: 'attending' === body.status ? body.guests : 0,
+			anonymous: body.anonymous,
+			responses: { attending: { count: 5 } },
+		} );
+
+		const release = holdNextSave();
+
+		step( 2 );
+		await jest.advanceTimersByTimeAsync( 500 );
+
+		expect( sentGuests() ).toEqual( [ 2 ] );
+
+		const button = document.createElement( 'button' );
+
+		button.dataset.setStatus = 'not_attending';
+		button.classList.add( 'gatherpress-rsvp--trigger-update' );
+		document.body.append( button );
+		getElement.mockReturnValue( { ref: button } );
+		actions.updateRsvp( { preventDefault: jest.fn() } );
+		await jest.advanceTimersByTimeAsync( 1000 );
+
+		// Read before the release, so a failure does not leave a save on its way for later tests.
+		const sentWhileHeld = rsvpPosts().length;
+		const busyWhileHeld = button.classList.contains( 'gatherpress--is-loading' );
+
+		release();
+		await jest.advanceTimersByTimeAsync( 0 );
+		await jest.advanceTimersByTimeAsync( 20 );
+
+		// Not Attending waits, so the guest count save cannot land after it.
+		expect( sentWhileHeld ).toBe( 1 );
+		// The button looks busy while it waits, and not once its own save is in.
+		expect( busyWhileHeld ).toBe( true );
+		expect( button.classList.contains( 'gatherpress--is-loading' ) ).toBe( false );
+
+		const statuses = rsvpPosts().map(
+			( [ , options ] ) => JSON.parse( options.body ).status,
+		);
+
+		expect( statuses ).toEqual( [ 'attending', 'not_attending' ] );
+		expect( state.posts[ POST_ID ].currentUser.status ).toBe( 'not_attending' );
+	} );
+
+	it( 'takes the loading state off after the wait when the status is not sent', async () => {
+		const release = holdNextSave();
+
+		step( 2 );
+		await jest.advanceTimersByTimeAsync( 500 );
+
+		const button = document.createElement( 'button' );
+
+		// sendRsvpApiRequest() sends nothing for the waiting list, so it never takes the class off.
+		button.dataset.setStatus = 'waiting_list';
+		button.classList.add( 'gatherpress-rsvp--trigger-update' );
+		document.body.append( button );
+		getElement.mockReturnValue( { ref: button } );
+		actions.updateRsvp( { preventDefault: jest.fn() } );
+		await jest.advanceTimersByTimeAsync( 1000 );
+
+		const busyWhileHeld = button.classList.contains( 'gatherpress--is-loading' );
+
+		release();
+		await jest.advanceTimersByTimeAsync( 0 );
+		await jest.advanceTimersByTimeAsync( 20 );
+
+		expect( busyWhileHeld ).toBe( true );
+		expect( button.classList.contains( 'gatherpress--is-loading' ) ).toBe( false );
+		expect( rsvpPosts() ).toHaveLength( 1 );
+	} );
+
+	it( 'sends the anonymous choice only after the guest count save on its way has answered', async () => {
+		// Answer with the anonymity that was sent, as the server does.
+		rsvpResponse = ( body ) => ( {
+			success: true,
+			status: 'attending',
+			guests: body.guests,
+			anonymous: body.anonymous,
+			responses: { attending: { count: 5 } },
+		} );
+
+		const release = holdNextSave();
+
+		step( 2 );
+		await jest.advanceTimersByTimeAsync( 500 );
+
+		const checkbox = document.createElement( 'input' );
+
+		checkbox.type = 'checkbox';
+		checkbox.checked = true;
+		document.body.append( checkbox );
+		getElement.mockReturnValue( { ref: checkbox } );
+		actions.updateAnonymous();
+		await jest.advanceTimersByTimeAsync( 1000 );
+
+		const sentWhileHeld = rsvpPosts().length;
+
+		release();
+		await jest.advanceTimersByTimeAsync( 0 );
+		await jest.advanceTimersByTimeAsync( 20 );
+
+		expect( sentWhileHeld ).toBe( 1 );
+
+		const bodies = rsvpPosts().map( ( [ , options ] ) => JSON.parse( options.body ) );
+
+		expect( bodies ).toHaveLength( 2 );
+		expect( bodies[ 0 ] ).toMatchObject( { guests: 2, anonymous: 0 } );
+		expect( bodies[ 1 ] ).toMatchObject( { guests: 2, anonymous: 1 } );
+		expect( state.posts[ POST_ID ].currentUser.anonymous ).toBe( 1 );
+	} );
+
 	it( 'keeps the newer count in the field when the answer to an older save arrives', async () => {
 		const release = holdNextSave();
 		const { callbacks } = store( 'gatherpress' );
